@@ -10,6 +10,7 @@ import sys
 
 from outlook_desktop_mcp.utils.formatting import (
     EMAIL_SUMMARY_FIELDS,
+    format_email_full,
     format_email_summary,
     parse_summary_fields,
 )
@@ -332,6 +333,56 @@ def test_envelope_keys_on_drafts_and_pages_by_last_modified():
     log("  drafts envelope carries its own key and cursor")
 
 
+class FakeRecipient:
+    def __init__(self, name, rtype):
+        self.Name = name
+        self.Type = rtype
+
+
+class FakeRecipients:
+    def __init__(self, recips):
+        self._r = recips
+        self.Count = len(recips)
+
+    def Item(self, i):
+        return self._r[i - 1]
+
+
+class FakeMeeting(FakeMail):
+    """A MeetingItem has no To/CC properties, only the Recipients collection."""
+
+    MessageClass = "IPM.Schedule.Meeting.Request"
+    Body = "Agenda"
+
+    def __getattr__(self, name):
+        if name in ("To", "CC"):
+            raise AttributeError(name)
+        raise AttributeError(name)
+
+    @property
+    def Recipients(self):
+        return FakeRecipients([
+            FakeRecipient("Alice Example", 1),
+            FakeRecipient("Bob Example", 2),
+            FakeRecipient("Carol Example", 1),
+        ])
+
+
+def test_full_read_of_meeting_item_uses_recipients():
+    """read_email must not fail on a MeetingItem lacking To/CC."""
+    out = format_email_full(FakeMeeting())
+    assert out["to"] == "Alice Example; Carol Example", out["to"]
+    assert out["cc"] == "Bob Example", out["cc"]
+    assert out["message_class"] == "IPM.Schedule.Meeting.Request"
+    assert out["body"] == "Agenda"
+
+
+def test_message_class_not_in_summary_vocabulary():
+    """message_class is a full-read field; the listing vocabulary is unchanged."""
+    assert "message_class" not in EMAIL_SUMMARY_FIELDS
+    assert "message_class" not in format_email_summary(FakeMail())
+
+
 def main():
     tests = [
         ("No hardcoded US date format", test_no_hardcoded_us_date_format_in_filters),
@@ -352,6 +403,8 @@ def main():
         ("Envelope flags truncation", test_envelope_flags_truncation),
         ("Envelope complete/empty", test_envelope_complete_and_empty),
         ("Cursor empty without received_time", test_envelope_cursor_empty_without_received_time),
+        ("Meeting item full read uses Recipients", test_full_read_of_meeting_item_uses_recipients),
+        ("message_class stays out of summaries", test_message_class_not_in_summary_vocabulary),
     ]
     failed = 0
     for name, fn in tests:
